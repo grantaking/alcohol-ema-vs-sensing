@@ -1,0 +1,31 @@
+# remote.hpc.conf — gitignored, do not commit.
+# Copy this file to config/remote.hpc.conf and fill in your details.
+
+# ── SLURM ─────────────────────────────────────────────────
+SLURM_ACCOUNT=""                # required on some clusters (e.g. UM Great Lakes:
+                                # run `my_accounts` to see yours). Leave empty on
+                                # clusters that do not use accounts (e.g. Longleaf).
+SLURM_TIME="01:00:00"           # time limit (HH:MM:SS)
+SLURM_NCPUS=4                   # number of CPUs
+SLURM_MEM="12G"                 # memory per job (e.g. 4G, 16G)
+
+# ── GPU (leave SLURM_GPUS=0 for CPU-only jobs) ────────────
+SLURM_GPUS=0                    # number of GPUs (0 = no GPU)
+SLURM_PARTITION=""              # e.g. a100-gpu,l40-gpu on Longleaf; gpu on Great Lakes
+SLURM_QOS=""                    # Longleaf GPU jobs need "gpu_access"; leave empty
+                                # on clusters without a QoS requirement
+
+# ── Environment build (remote_check_conda.sh) ─────────────
+# The conda solve is run on a compute node because it exceeds login-node memory.
+SLURM_SETUP_TIME="02:00:00"
+SLURM_SETUP_CPUS=4
+SLURM_SETUP_MEM="32G"
+SLURM_SETUP_PARTITION=""        # leave empty for the cluster default (e.g. standard)
+
+# ── Preprocessing (remote_preprocess.sh) ──────────────────
+# The sensor join and per-participant export are memory-hungry, so they also
+# run on a compute node rather than the login node.
+SLURM_PREPROC_TIME="04:00:00"
+SLURM_PREPROC_CPUS=4
+SLURM_PREPROC_MEM="64G"
+SLURM_PREPROC_PARTITION=""      # leave empty for the cluster default

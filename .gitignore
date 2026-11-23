@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+outputs/
+.Rhistory
+.claude/
+config/remote.general.conf
+config/remote.hpc.conf
+data/**
+!data/**/
+!data/**/.gitkeep
+.pytest_cache/
+*.egg-info/

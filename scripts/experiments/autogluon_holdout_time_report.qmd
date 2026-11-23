@@ -1,0 +1,164 @@
+---
+title: "AutoGluon Holdout Time Results"
+date: now
+format:
+  html:
+    toc: true
+    self-contained: true
+  pdf:
+    toc: true
+    geometry: margin=1in
+params:
+  results_dir: ""
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r root}
+knitr::opts_knit$set(root.dir = normalizePath("../.."))
+```
+
+```{r setup}
+library(dplyr)
+library(tidyr)
+library(readr)
+library(jsonlite)
+library(knitr)
+library(kableExtra)
+library(ggplot2)
+```
+
+```{r load-results}
+results_dir <- params$results_dir
+json_files  <- list.files(results_dir, pattern = "\\.json$", full.names = TRUE)
+
+pp_rows <- list()
+
+for (path in json_files) {
+  fname  <- basename(path)
+  variant <- if (grepl("_prevpm_", fname)) "prevpm" else "standard"
+
+  raw <- readLines(path, warn = FALSE)
+  raw <- paste(gsub("\\bNaN\\b", "null", raw), collapse = "\n")
+  d   <- fromJSON(raw, simplifyDataFrame = FALSE)
+
+  features <- d$features
+
+  num_or_na <- function(x) if (is.null(x)) NA_real_ else as.numeric(x)
+  pp_list <- d$per_participant
+  for (pid in names(pp_list)) {
+    m <- pp_list[[pid]]
+    pp_rows[[length(pp_rows) + 1]] <- data.frame(
+      pid          = pid,
+      features     = features,
+      variant      = variant,
+      roc_auc      = num_or_na(m$roc_auc),
+      accuracy     = num_or_na(m$accuracy),
+      majority_acc = num_or_na(m$majority_class_acc),
+      stringsAsFactors = FALSE
+    )
+  }
+}
+
+pp_df <- bind_rows(pp_rows) |>
+  mutate(
+    delta_auc = roc_auc - 0.5,
+    delta_acc = accuracy - majority_acc
+  )
+
+feature_levels <- c(
+  "baseline_dow",
+  "baseline_dow+numdays",
+  "baseline_dow+numdays+demographics",
+  "baseline_dow+numdays+demographics+ema_no_drink_intent",
+  "baseline_dow+numdays+demographics+ema_no_drink_intent+ema_drink_intent"
+)
+feature_levels <- feature_levels[feature_levels %in% unique(pp_df$features)]
+```
+
+## Overview
+
+```{r overview}
+n_ppts    <- length(unique(pp_df$pid))
+n_feats   <- length(unique(pp_df$features))
+n_variant <- length(unique(pp_df$variant))
+cat(sprintf("Participants: %d\n", n_ppts))
+cat(sprintf("Feature sets: %d (%s)\n", n_feats, paste(feature_levels, collapse = "; ")))
+cat(sprintf("Variants: %s\n", paste(sort(unique(pp_df$variant)), collapse = ", ")))
+```
+
+## 1. Summary Table
+
+Mean per-participant AUC and accuracy, versus baselines (AUC = 0.5, majority-class accuracy per participant):
+
+```{r summary-table}
+pp_df |>
+  mutate(features = factor(features, levels = feature_levels)) |>
+  group_by(features, variant) |>
+  summarise(
+    n             = n(),
+    mean_auc      = round(mean(roc_auc, na.rm = TRUE), 4),
+    mean_delta_auc = round(mean(delta_auc, na.rm = TRUE), 4),
+    mean_acc      = round(mean(accuracy, na.rm = TRUE), 4),
+    mean_delta_acc = round(mean(delta_acc, na.rm = TRUE), 4),
+    pct_above_base = round(mean(delta_acc > 0) * 100, 1),
+    .groups = "drop"
+  ) |>
+  arrange(features, variant) |>
+  rename(
+    `Feature Set`   = features,
+    Variant         = variant,
+    N               = n,
+    `Mean AUC`      = mean_auc,
+    `Δ AUC`         = mean_delta_auc,
+    `Mean Accuracy` = mean_acc,
+    `Δ Acc`         = mean_delta_acc,
+    `% > Majority`  = pct_above_base
+  ) |>
+  kable(booktabs = TRUE)
+```
+
+## 2. AUC by Feature Set
+
+```{r auc-boxplot}
+pp_df |>
+  filter(!is.na(roc_auc)) |>
+  mutate(features = factor(features, levels = feature_levels)) |>
+  ggplot(aes(x = features, y = roc_auc, fill = variant)) +
+  geom_boxplot(outlier.size = 0.5, position = position_dodge(width = 0.8)) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", colour = "grey40") +
+  labs(
+    x       = "Feature Set",
+    y       = "AUC",
+    fill    = "Variant",
+    title   = "Per-participant AUC by feature set",
+    caption = "Dashed line = AUC baseline (0.5, chance)"
+  ) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
+## 3. Accuracy by Feature Set
+
+```{r acc-boxplot}
+mean_majority_global <- round(mean(pp_df$majority_acc, na.rm = TRUE), 4)
+
+pp_df |>
+  mutate(features = factor(features, levels = feature_levels)) |>
+  ggplot(aes(x = features, y = accuracy, fill = variant)) +
+  geom_boxplot(outlier.size = 0.5, position = position_dodge(width = 0.8)) +
+  geom_hline(yintercept = mean_majority_global, linetype = "dashed", colour = "grey40",
+             linewidth = 0.6) +
+  labs(
+    x       = "Feature Set",
+    y       = "Accuracy",
+    fill    = "Variant",
+    title   = "Per-participant accuracy by feature set",
+    caption = sprintf("Dashed line = mean majority-class baseline accuracy (%.3f)",
+                      mean_majority_global)
+  ) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```

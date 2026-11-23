@@ -1,0 +1,99 @@
+---
+title: "EMA Data EDA"
+date: now
+format:
+  html:
+    toc: true
+    self-contained: true
+  pdf:
+    toc: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r root}
+knitr::opts_knit$set(root.dir = normalizePath("../.."))
+```
+
+```{r setup}
+library(dplyr)
+library(tidyr)
+library(readr)
+library(knitr)
+
+processed_dir <- "data/ema/processed"
+df <- read_csv(file.path(processed_dir, "combined_EMA.csv"),
+               show_col_types = FALSE, guess_max = Inf)
+```
+
+## (a) Missingness
+
+### Per-feature missingness
+
+> **Note:** Missingness is computed across all rows (all participants × all days).
+> Per-participant patterns may differ substantially from the overall rate — see
+> the per-person table below.
+
+```{r feat-miss}
+feat_miss <- df %>%
+  summarise(across(everything(), ~ mean(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "feature", values_to = "pct_missing") %>%
+  arrange(desc(pct_missing))
+```
+
+**Features with >50% missing**
+
+```{r feat-miss-high}
+feat_miss %>%
+  filter(pct_missing > 0.5) %>%
+  mutate(pct_missing = scales::percent(pct_missing, accuracy = 0.1)) %>%
+  kable()
+```
+
+**Features with 0% missing**
+
+```{r feat-miss-zero}
+feat_miss %>%
+  filter(pct_missing == 0) %>%
+  kable()
+```
+
+### Per-person missing timepoints
+
+A timepoint is considered missing if every feature column is NA (i.e. the date
+spine added the row but no survey was completed that day).
+
+```{r person-miss}
+df %>%
+  mutate(is_missing_timepoint = rowSums(!is.na(select(., -PID, -Date, -next_AM_drink_TF))) == 0) %>%
+  group_by(PID) %>%
+  summarise(
+    n_days       = n(),
+    n_missing    = sum(is_missing_timepoint),
+    pct_missing  = scales::percent(mean(is_missing_timepoint), accuracy = 0.1),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(n_missing)) %>%
+  kable()
+```
+
+## (b) Non-numeric columns
+
+Columns that are not numeric, logical, or date — assessed for one-hot feasibility
+by unique value count. High cardinality columns cannot be simply one-hot encoded.
+
+```{r non-numeric}
+non_num_cols <- df %>%
+  select(where(~ !is.numeric(.) & !is.logical(.) &
+               !inherits(., "Date") & !inherits(., "POSIXct"))) %>%
+  names()
+
+tibble(column = non_num_cols) %>%
+  rowwise() %>%
+  mutate(n_unique = n_distinct(df[[column]], na.rm = TRUE)) %>%
+  ungroup() %>%
+  arrange(desc(n_unique)) %>%
+  kable()
+```

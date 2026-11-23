@@ -1,0 +1,359 @@
+---
+title: "Group CV Experiment Results"
+date: now
+format:
+  html:
+    toc: true
+    self-contained: true
+  pdf:
+    toc: true
+    geometry: margin=1in
+params:
+  aggregated_dir: ""
+  individual_ppts_dir: ""
+  autogluon_group_dir: ""
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r root}
+knitr::opts_knit$set(root.dir = normalizePath("../.."))
+```
+
+```{r setup}
+library(dplyr)
+library(tidyr)
+library(readr)
+library(jsonlite)
+library(knitr)
+library(kableExtra)
+library(ggplot2)
+```
+
+```{r load-results}
+agg_dir    <- params$aggregated_dir
+json_files <- list.files(agg_dir, pattern = "\\.json$", full.names = TRUE)
+
+pp_rows     <- list()
+config_rows <- list()
+train_cfgs  <- list()
+
+for (path in json_files) {
+  raw <- paste(gsub("\\bNaN\\b", "null", readLines(path, warn = FALSE)), collapse = "\n")
+  d   <- fromJSON(raw)
+  pp_list <- d$per_participant
+  pp <- data.frame(
+    pid       = names(pp_list),
+    accuracy  = sapply(pp_list, function(x) as.numeric(x$accuracy)),
+    auc       = sapply(pp_list, function(x) if (!is.null(x$auc))       as.numeric(x$auc)       else NA_real_),
+    converged = sapply(pp_list, function(x) if (!is.null(x$converged)) as.logical(x$converged) else NA),
+    stringsAsFactors = FALSE
+  )
+  pp$features_full <- d$features
+  pp$method        <- d$method
+  pp$model_type    <- d$model_type
+  pp_rows[[path]] <- pp
+  config_rows[[path]] <- data.frame(
+    features = d$features, method = d$method, model_type = d$model_type,
+    n_participants = d$n_participants, n_groups = d$n_groups,
+    # Resolved value, so it reflects any --hpo-n-trials override rather than just
+    # what train_config said. Carried through by aggregate_group_cv.py.
+    hpo_n_trials = d$hpo_n_trials
+  )
+  if (!is.null(d$train_config)) train_cfgs[[path]] <- d$train_config
+}
+
+pp_df     <- bind_rows(pp_rows) |>
+  mutate(auc = as.numeric(auc)) |>
+  select(pid, features_full, method, model_type, accuracy, auc, converged)
+config_df <- bind_rows(config_rows)
+
+# FAIL LOUDLY if the result files came from different train_configs. The Run
+# Configuration table reports one value per setting, which is only honest if
+# every condition used the same config.
+if (length(train_cfgs) > 1) {
+  same_cfg <- sapply(train_cfgs, identical, train_cfgs[[1]])
+  if (!all(same_cfg)) {
+    stop("train_config differs across result files, e.g.:\n  ",
+         paste(basename(names(train_cfgs)[!same_cfg]), collapse = "\n  "))
+  }
+}
+
+method_order <- c("maml", "joint", "pretrained_0step", "pretrained_1step", "adam_scratch")
+method_order <- method_order[method_order %in% unique(pp_df$method)]
+pp_df$method <- factor(pp_df$method, levels = method_order)
+```
+
+```{r feature-map}
+sensor <- "sensor_s0e7+sensor_s7e13+sensor_s13e22"
+base   <- "baseline_dow+numdays+demographics"
+# Entries 1-10 are the base (non-centering) sets; 11-17 add "+centering".
+full_levels <- c(
+  "baseline_dow", "baseline_dow+numdays", base,
+  paste0(base, "+ema_no_drink_intent"),
+  paste0(base, "+ema_drink_intent"),
+  paste0(base, "+ema_no_drink_intent+ema_drink_intent"),
+  paste0(base, "+", sensor),
+  paste0(base, "+ema_no_drink_intent+", sensor),
+  paste0(base, "+ema_drink_intent+", sensor),
+  "all",
+  paste0(base, "+ema_no_drink_intent+centering"),
+  paste0(base, "+ema_drink_intent+centering"),
+  paste0(base, "+ema_no_drink_intent+ema_drink_intent+centering"),
+  paste0(base, "+", sensor, "+centering"),
+  paste0(base, "+ema_no_drink_intent+", sensor, "+centering"),
+  paste0(base, "+ema_drink_intent+", sensor, "+centering"),
+  "all+centering"
+)
+short_labels <- c(
+  "dow", "dow+numdays", "base",
+  "base+nondrink_ema", "base+drink_intent", "base+nondrink_ema+drink_intent",
+  "base+sensor", "base+nondrink_ema+sensor", "base+drink_intent+sensor",
+  "base+nondrink_ema+drink_intent+sensor",
+  "base+nondrink_ema+centered", "base+drink_intent+centered",
+  "base+nondrink_ema+drink_intent+centered", "base+sensor+centered",
+  "base+nondrink_ema+sensor+centered", "base+drink_intent+sensor+centered",
+  "base+nondrink_ema+drink_intent+sensor+centered"
+)
+base_full_levels  <- full_levels[1:10]
+base_short_labels <- short_labels[1:10]
+
+# FAIL LOUDLY if a feature set in the data is unmapped (a factor() below would
+# otherwise silently drop it to NA and it would vanish from every plot).
+unmapped <- setdiff(unique(pp_df$features_full), full_levels)
+if (length(unmapped) > 0) {
+  stop("Feature sets in the data missing from full_levels:\n  ",
+       paste(unmapped, collapse = "\n  "))
+}
+
+# Split each feature set into its BASE set + a centering flag, so centering can be
+# a facet (it has essentially no effect) while methods stay the comparison axis.
+pp_df <- pp_df |>
+  mutate(
+    centering = factor(if_else(grepl("+centering", features_full, fixed = TRUE),
+                               "centered", "raw"), levels = c("raw", "centered")),
+    base_full = gsub("+centering", "", features_full, fixed = TRUE),
+    features  = factor(features_full, levels = full_levels, labels = short_labels),
+    fbase     = factor(base_full, levels = base_full_levels, labels = base_short_labels)
+  )
+```
+
+## Run Configuration
+
+Leave-one-group-out CV: participants are pre-assigned to balanced groups (fixed
+across all methods/feature sets); each fold trains on the other groups and scores
+each held-out participant once. HPO (Optuna TPE via Ray Tune) runs inside each
+fold. Settings read from the aggregated JSON `train_config`.
+
+```{r run-config}
+tc <- if (length(train_cfgs) > 0) train_cfgs[[1]] else list()
+`%||%` <- function(a, b) if (!is.null(a)) a else b
+data.frame(
+  Field = c("N participants", "N groups (outer folds)", "HPO trials", "HPO inner folds",
+            "Methods", "Model types", "Feature sets"),
+  Value = c(
+    # These list ALL distinct values across the result JSONs, so a run assembled
+    # from files that disagree shows both rather than hiding it. hpo_n_trials is
+    # the RESOLVED value (reflects a --hpo-n-trials override).
+    paste(sort(unique(config_df$n_participants)), collapse = ", "),
+    paste(sort(unique(config_df$n_groups)),       collapse = ", "),
+    paste(sort(unique(config_df$hpo_n_trials)),   collapse = ", "),
+    # LIMITATION: hpo_n_folds is read from train_config, i.e. the config FILE, not
+    # the resolved value — group_cv_experiment.py promotes hpo_n_trials to the top
+    # level of its output but not hpo_n_folds. A run using --hpo-n-folds would be
+    # misreported here. The guard above still ensures the files agree with each
+    # other; it cannot detect an override applied uniformly across all of them.
+    as.character(tc$hpo_n_folds  %||% "NA"),
+    paste(levels(pp_df$method), collapse = ", "),
+    paste(sort(unique(pp_df$model_type)), collapse = ", "),
+    nlevels(pp_df$features)
+  ),
+  check.names = FALSE
+) |>
+  kable(booktabs = TRUE)
+```
+
+## Feature Set Key
+
+Centering is shown as a facet (not a separate x label); `base` =
+`baseline_dow+numdays+demographics`; `sensor` = all 3 hourly blocks.
+
+```{r feature-key}
+data.frame(Label = short_labels, `Feature Set` = full_levels, check.names = FALSE) |>
+  kable(booktabs = TRUE)
+```
+
+## a) AUC by method (MLP), raw vs centered
+
+Method comparison on the MLP model (GRU adds nothing over MLP — see (c)). X-axis
+is the base feature set; **centering is a facet**, since it has essentially no
+effect (the two panels are near-identical).
+
+```{r auc-method-facet, fig.width=12, fig.height=8}
+pp_df |>
+  filter(!is.na(auc), model_type == "mlp") |>
+  ggplot(aes(x = fbase, y = auc, fill = method)) +
+  geom_boxplot(outlier.size = 0.4, position = position_dodge2(preserve = "single")) +
+  geom_hline(yintercept = 0.5, linetype = "dashed", colour = "grey40") +
+  facet_wrap(~ centering, ncol = 1) +
+  labs(x = "Feature Set (base)", y = "AUC", fill = "Method",
+       title = "Per-participant AUC by method (MLP) — raw vs centered",
+       caption = "Dashed line = chance (0.5). Non-EMA/sensor sets have no centered variant.") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 35, hjust = 1))
+```
+
+## b) Feature-set comparison (pooled MLP)
+
+Pairwise: fraction of participants where the **column** feature set beats the
+**row** set on AUC (pooled `pretrained_0step` MLP, raw sets only). This mirrors the
+AutoGluon feature comparison — e.g. does sensor help on top of base, and does it
+still help once EMA is present? 0.5 = no difference; > 0.5 (blue) favours the
+column set.
+
+```{r feature-pair-heatmap, fig.width=9, fig.height=8}
+fp <- pp_df |>
+  filter(method == "pretrained_0step", model_type == "mlp", centering == "raw", !is.na(auc)) |>
+  select(pid, fbase, auc)
+inner_join(fp, fp, by = "pid", relationship = "many-to-many", suffix = c("_a", "_b")) |>
+  filter(as.integer(fbase_a) < as.integer(fbase_b)) |>
+  group_by(fbase_a, fbase_b) |>
+  summarise(prop_b_beats_a = mean(auc_b > auc_a), n = n(), .groups = "drop") |>
+  ggplot(aes(x = fbase_b, y = fbase_a, fill = prop_b_beats_a)) +
+  geom_tile(colour = "white", linewidth = 0.5) +
+  geom_text(aes(label = sprintf("%.2f", prop_b_beats_a)), size = 3) +
+  scale_fill_gradient2(low = "#B2182B", mid = "#F7F7F7", high = "#2166AC",
+                       midpoint = 0.5, limits = c(0, 1), name = "P(col > row)") +
+  scale_y_discrete(limits = rev) +
+  labs(x = "Column feature set (later in additive order)",
+       y = "Row feature set (earlier)",
+       title = "Feature-set comparison — proportion of participants where column beats row (pooled MLP)",
+       caption = "Raw sets only. Ties not counted as a win.") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 40, hjust = 1))
+```
+
+## c) Does GRU beat MLP? (proportion of participants)
+
+For each participant, feature set, and method, compare GRU vs MLP AUC. The tile
+shows the **fraction of participants where GRU > MLP**. 0.5 = no difference;
+> 0.5 (blue) = GRU helps; < 0.5 (red) = MLP is better.
+
+```{r gru-vs-mlp-heatmap, fig.width=9, fig.height=8}
+gm <- pp_df |>
+  filter(!is.na(auc)) |>
+  select(pid, features, method, model_type, auc) |>
+  pivot_wider(names_from = model_type, values_from = auc) |>
+  filter(!is.na(gru), !is.na(mlp))
+
+gm |>
+  group_by(features, method) |>
+  summarise(prop_gru_beats = mean(gru > mlp), n = n(), .groups = "drop") |>
+  ggplot(aes(x = method, y = features, fill = prop_gru_beats)) +
+  geom_tile(colour = "white", linewidth = 0.5) +
+  geom_text(aes(label = sprintf("%.2f", prop_gru_beats)), size = 3) +
+  scale_fill_gradient2(low = "#B2182B", mid = "#F7F7F7", high = "#2166AC",
+                       midpoint = 0.5, limits = c(0, 1), name = "P(GRU > MLP)") +
+  labs(x = "Method", y = "Feature Set",
+       title = "Proportion of participants where GRU beats MLP",
+       caption = "0.5 = no difference. Ties not counted as a GRU win.") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1))
+```
+
+## d) Reproducibility: AutoGluon vs our custom pooled MLP
+
+AutoGluon (`best_quality`) is a black-box ensemble; our `pretrained_0step` MLP is
+a small, transparent pooled model we built ourselves. Both train on the other
+groups' participants only and predict the held-out ones with no per-participant
+adaptation, so they have identical data access and differ only in model family.
+Agreement between them is therefore a reproducibility / robustness check that the
+signal is real, not an AutoGluon artifact. We correlate **per-participant AUC**
+(paired by participant) **within each feature set**.
+
+`joint` is *not* the right comparator here: it folds each held-out participant's
+support set into the training pool, which AutoGluon never sees.
+
+```{r autogluon-corr}
+ag_dir <- params$autogluon_group_dir
+
+if (nchar(ag_dir) == 0 ||
+    length(list.files(ag_dir, pattern = "\\.json$")) == 0) {
+  cat("No AutoGluon group results provided (autogluon_group_dir); skipping.")
+} else {
+  # AutoGluon group per-participant roc_auc (nested under folds).
+  ag_rows <- list()
+  for (path in list.files(ag_dir, pattern = "\\.json$", full.names = TRUE)) {
+    raw <- paste(gsub("\\bNaN\\b", "null", readLines(path, warn = FALSE)), collapse = "\n")
+    d   <- fromJSON(raw, simplifyDataFrame = FALSE)
+    for (fold in d$folds) {
+      for (pid in names(fold$per_participant)) {
+        a <- fold$per_participant[[pid]]$roc_auc
+        ag_rows[[length(ag_rows) + 1]] <- data.frame(
+          pid = pid, features_full = d$features,
+          ag_auc = if (is.null(a)) NA_real_ else as.numeric(a),
+          stringsAsFactors = FALSE)
+      }
+    }
+  }
+  ag_df <- bind_rows(ag_rows)
+
+  # Our pooled MLP baseline. Must be pretrained_0step, not joint: joint also
+  # trains on the held-out participants' support sets (methods.py:268), which
+  # AutoGluon never sees (autogluon_holdout_group.py:171 excludes them entirely).
+  mlp_df <- pp_df |>
+    filter(method == "pretrained_0step", model_type == "mlp") |>
+    select(pid, features_full, mlp_auc = auc)
+
+  paired <- inner_join(ag_df, mlp_df, by = c("pid", "features_full")) |>
+    filter(!is.na(ag_auc), !is.na(mlp_auc)) |>
+    mutate(features = factor(features_full, levels = full_levels, labels = short_labels))
+
+  corr_tbl <- paired |>
+    group_by(features) |>
+    summarise(n = n(),
+              corr        = round(cor(ag_auc, mlp_auc), 3),
+              mean_AG     = round(mean(ag_auc), 3),
+              mean_ourMLP = round(mean(mlp_auc), 3),
+              .groups = "drop") |>
+    arrange(features) |>
+    rename(`Feature Set` = features, N = n, `Corr (AG vs ours)` = corr,
+           `Mean AUC AG` = mean_AG, `Mean AUC our MLP` = mean_ourMLP)
+  assign("ag_paired", paired, envir = .GlobalEnv)
+  kable(corr_tbl, booktabs = TRUE)
+}
+```
+
+```{r autogluon-scatter, fig.width=11, fig.height=9, eval=exists("ag_paired")}
+ag_paired |>
+  mutate(fbase = factor(gsub("+centering", "", features_full, fixed = TRUE),
+                        levels = base_full_levels, labels = base_short_labels),
+         centering = if_else(grepl("+centering", features_full, fixed = TRUE),
+                             "centered", "raw")) |>
+  ggplot(aes(x = ag_auc, y = mlp_auc, colour = centering)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_point(size = 0.6, alpha = 0.5) +
+  facet_wrap(~ fbase) +
+  coord_equal() +
+  labs(x = "AutoGluon per-participant AUC", y = "Our MLP per-participant AUC",
+       colour = "Centering",
+       title = "Per-participant AUC agreement — AutoGluon vs our pooled MLP",
+       caption = "Dashed = identity (y = x). Faceted by base feature set.") +
+  theme_bw()
+```
+
+## e) Convergence
+
+Fraction of participants whose adaptation converged (where reported).
+
+```{r convergence}
+pp_df |>
+  filter(!is.na(converged)) |>
+  group_by(method, model_type) |>
+  summarise(pct_converged = round(mean(converged), 3), n = n(), .groups = "drop") |>
+  arrange(model_type, method) |>
+  rename(Method = method, Model = model_type, `% converged` = pct_converged, N = n) |>
+  kable(booktabs = TRUE)
+```

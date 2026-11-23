@@ -1,0 +1,209 @@
+---
+title: "Combined EMA + Sensor EDA"
+date: now
+format:
+  html:
+    toc: true
+    self-contained: true
+  pdf:
+    toc: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r root}
+knitr::opts_knit$set(root.dir = normalizePath("../.."))
+```
+
+```{r setup}
+library(dplyr)
+library(tidyr)
+library(readr)
+library(knitr)
+library(ggplot2)
+library(stringr)
+
+df <- read_csv("data/combined/all_ppts/combined_EMA_sensor_blocked.csv",
+               show_col_types = FALSE, guess_max = Inf)
+
+ema_cols    <- names(df)[grepl("_am$|_pm$", names(df))]
+sensor_cols <- names(df)[grepl("^phone_", names(df))]
+
+shorten <- function(x) {
+  x %>%
+    str_replace("phone_locations_doryab_",              "loc::") %>%
+    str_replace("phone_data_yield_rapids_",             "yield::") %>%
+    str_replace("phone_activity_recognition_rapids_",   "activity::") %>%
+    str_replace("phone_battery_rapids_",                "battery::") %>%
+    str_replace("phone_calls_rapids_",                  "calls::") %>%
+    str_replace("phone_screen_rapids_",                 "screen::") %>%
+    str_replace("phone_wifi_connected_rapids_",         "wifi::")
+}
+```
+
+## (a) Participant coverage
+
+```{r coverage}
+pids_ema    <- df %>% filter(rowSums(!is.na(select(., all_of(ema_cols)))) > 0) %>% pull(PID) %>% unique()
+pids_sensor <- df %>% filter(rowSums(!is.na(select(., all_of(sensor_cols)))) > 0) %>% pull(PID) %>% unique()
+
+tibble(
+  group           = c("EMA only", "Sensor only", "Both"),
+  n_participants  = c(
+    length(setdiff(pids_ema, pids_sensor)),
+    length(setdiff(pids_sensor, pids_ema)),
+    length(intersect(pids_ema, pids_sensor))
+  )
+) %>% kable()
+```
+
+## (b) Missingness
+
+> **Note:** Missingness is computed across all rows (all participants × all days).
+> Per-participant patterns may differ substantially from the overall rate — see
+> the per-person table below.
+
+### EMA features
+
+```{r ema-feat-miss}
+df %>%
+  summarise(across(all_of(ema_cols), ~ mean(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "feature", values_to = "pct_missing") %>%
+  arrange(desc(pct_missing)) %>%
+  filter(pct_missing > 0.5) %>%
+  mutate(pct_missing = scales::percent(pct_missing, accuracy = 0.1)) %>%
+  kable(caption = "EMA features with >50% missing")
+```
+
+### Sensor features
+
+```{r sensor-feat-miss}
+df %>%
+  summarise(across(all_of(sensor_cols), ~ mean(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "feature", values_to = "pct_missing") %>%
+  arrange(desc(pct_missing)) %>%
+  filter(pct_missing > 0.5) %>%
+  mutate(pct_missing = scales::percent(pct_missing, accuracy = 0.1)) %>%
+  kable(caption = "Sensor features with >50% missing")
+```
+
+### Per-person missing timepoints
+
+A timepoint is considered missing for EMA if every EMA feature column is NA.
+Sensor is considered missing if every sensor feature column is NA for that day.
+
+```{r person-miss}
+df %>%
+  mutate(
+    ema_missing    = rowSums(!is.na(select(., all_of(ema_cols)))) == 0,
+    sensor_missing = rowSums(!is.na(select(., all_of(sensor_cols)))) == 0
+  ) %>%
+  group_by(PID) %>%
+  summarise(
+    n_days              = n(),
+    pct_ema_missing     = scales::percent(mean(ema_missing),    accuracy = 0.1),
+    pct_sensor_missing  = scales::percent(mean(sensor_missing), accuracy = 0.1),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(pct_ema_missing)) %>%
+  kable()
+```
+
+## (c) Redundant sensor columns
+
+Known redundant pairs from RAPIDS documentation:
+
+```{r known-pairs}
+tibble(
+  `Column A` = shorten("phone_locations_doryab_locationentropy"),
+  `Column B` = shorten("phone_locations_doryab_normalizedlocationentropy"),
+  Reason     = "raw vs normalised entropy"
+) %>% kable()
+```
+
+> Note: `ratiovalidyieldedminutes` and `ratiovalidyieldedhours` are **not** redundant —
+> they apply the same threshold at different granularities (60-second vs. 60-minute windows)
+> and can diverge substantially. See the
+> [RAPIDS data yield documentation](https://www.rapids.science/dev/features/phone-data-yield/)
+> for details.
+
+The boxplot below shows the per-person correlation for each column pair whose
+median |r| across participants exceeds 0.95, indicating likely redundancy.
+Column names are abbreviated by removing the `phone_` prefix and provider tag.
+
+```{r redundant-cols, error=TRUE}
+# Exclude one-hot encoded columns
+one_hot_prefix <- "phone_activity_recognition_rapids_mostcommonactivity_"
+sensor_num_cols <- df %>%
+  select(all_of(sensor_cols)) %>%
+  select(where(is.numeric)) %>%
+  select(-starts_with(one_hot_prefix)) %>%
+  names()
+
+# Compute per-PID correlations for all pairs
+per_pid_cors <- df %>%
+  group_by(PID) %>%
+  group_modify(~ {
+    pid_data <- .x %>% select(all_of(sensor_num_cols))
+    if (nrow(pid_data) < 3) return(tibble())
+    cor_m <- cor(pid_data, use = "pairwise.complete.obs")
+    idx   <- which(upper.tri(cor_m), arr.ind = TRUE)
+    tibble(
+      col1 = rownames(cor_m)[idx[, 1]],
+      col2 = colnames(cor_m)[idx[, 2]],
+      cor  = cor_m[idx]
+    )
+  }) %>%
+  ungroup()
+
+# Summarise per-pair median |r| and create display label
+pair_summary <- per_pid_cors %>%
+  group_by(col1, col2) %>%
+  summarise(median_abs_cor = median(abs(cor), na.rm = TRUE), .groups = "drop") %>%
+  mutate(pair = paste0(shorten(col1), "\nvs\n", shorten(col2)))
+
+n_high <- sum(pair_summary$median_abs_cor > 0.95, na.rm = TRUE)
+cat(sprintf("%d column pair(s) with median |r| > 0.95 across participants.\n", n_high))
+
+# Show top 20 pairs by median |r| to keep the plot readable
+top_pairs <- pair_summary %>%
+  slice_max(median_abs_cor, n = 20)
+
+plot_data <- per_pid_cors %>%
+  inner_join(top_pairs %>% select(col1, col2, pair), by = c("col1", "col2")) %>%
+  mutate(pair_ord   = reorder(pair, cor, FUN = median),
+         col2_short = shorten(col2))
+
+pair_right_labels <- plot_data %>% distinct(pair_ord, col2_short)
+
+ggplot(plot_data, aes(x = pair_ord, y = cor)) +
+  geom_boxplot() +
+  scale_x_discrete(labels = function(x) str_extract(x, "^[^\n]+")) +
+  geom_text(data = pair_right_labels,
+            aes(x = pair_ord, label = col2_short),
+            y = 1.03, hjust = 0, size = 2.5, colour = "grey40",
+            inherit.aes = FALSE) +
+  coord_flip(clip = "off") +
+  scale_y_continuous(limits = c(-1, 1)) +
+  labs(x = NULL, y = "Per-person correlation (r)", title = "Top 20 pairs by median |r|") +
+  theme_minimal(base_size = 9) +
+  theme(plot.margin = margin(t = 5, r = 110, b = 5, l = 5, unit = "pt"))
+```
+
+## (d) Non-numeric columns
+
+```{r non-numeric}
+non_num_cols <- df %>%
+  select(where(~ !is.numeric(.) & !is.logical(.) &
+               !inherits(., "Date") & !inherits(., "POSIXct"))) %>%
+  names()
+
+tibble(column = non_num_cols) %>%
+  rowwise() %>%
+  mutate(n_unique = n_distinct(df[[column]], na.rm = TRUE)) %>%
+  ungroup() %>%
+  arrange(desc(n_unique)) %>%
+  kable()
+```

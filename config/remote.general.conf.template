@@ -1,0 +1,27 @@
+# remote.general.conf — gitignored, do not commit.
+# Copy this file to config/remote.general.conf and fill in your details.
+
+# ── Server ────────────────────────────────────────────────
+SERVER="longleaf.unc.edu"
+USER="your_onyen"
+REMOTE_DIR=""                   # e.g. /nas/longleaf/home/your_onyen/alcoholmaml-main
+
+# ── Repo ──────────────────────────────────────────────────
+# No token goes here. GitHub auth is handled by the GitHub CLI on the cluster:
+# SSH in, run `gh auth login`, then run scripts/remote/remote_check_auth.sh.
+GIT_REPO=""                     # HTTPS URL, e.g. https://github.com/<owner>/alcoholmaml.git
+BRANCH=""                       # branch to clone; leave empty for default branch
+GH_BIN=""                       # optional: absolute path to gh on the cluster,
+                                # if it is not on PATH for non-interactive SSH
+                                # (e.g. /home/your_id/.local/bin/gh)
+PACKAGE_NAME=""                 # optional: the importable package name, used
+                                # only to verify `pip install -e .` worked.
+                                # Defaults to the repo name; set it when the
+                                # two differ.
+
+# ── Conda ─────────────────────────────────────────────────
+CONDA_BASE=""                   # e.g. /nas/longleaf/home/your_onyen/miniconda3
+CONDA_ENV="alcoholmaml"
+
+# ── Ray ───────────────────────────────────────────────────
+RAY_TMPDIR=""                   # short writable path for Ray sockets

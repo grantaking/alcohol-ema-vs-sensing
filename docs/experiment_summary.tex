@@ -1,0 +1,563 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{parskip}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{amssymb}
+\usepackage{graphicx}
+
+\title{\textbf{Alcohol MAML Forecasting}}
+\date{April 13, 2026}
+\author{}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Feature Group Definitions}
+% ============================================================
+
+All feature sets are defined in \texttt{config/data\_config.yml}.
+
+\subsection{Individual Groups}
+
+\subsubsection*{baseline (3 features)}
+Temporal context features derived from the \texttt{Date} column.
+\begin{itemize}[noitemsep]
+  \item \texttt{day\_of\_week} --- 0 (Mon) to 6 (Sun)
+  \item \texttt{study\_day} --- integer day index since participant start
+  \item \texttt{is\_weekend} --- binary
+\end{itemize}
+
+\textit{Note: \texttt{day\_of\_week} should be one-hot encoded.}
+
+\subsubsection*{demographics (97 features)}
+Time-invariant survey features from \texttt{CHEEARSBaseline\_59var.csv}.
+
+\begin{itemize}[noitemsep]
+  \item[] \textbf{Sociodemographic}
+  \begin{itemize}[noitemsep]
+    \item \texttt{sex} (binary)
+    \item \texttt{age} (continuous)
+    \item \texttt{race\_\_\_4} (binary)
+    \item \texttt{hispanic} (binary)
+    \item \texttt{education} (ordinal)
+    \item \texttt{family\_income} (ordinal)
+  \end{itemize}
+  \item[] \textbf{Employment status (one-hot)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{current\_employed\_fulltime}
+    \item \texttt{current\_employed\_parttime}
+    \item \texttt{current\_employed\_unemployed\_looking}
+    \item \texttt{current\_employed\_unemployed\_not\_looking}
+    \item \texttt{current\_employed\_retired}
+    \item \texttt{current\_employed\_student}
+    \item \texttt{current\_employed\_homemaker}
+    \item \texttt{current\_employed\_self\_employed}
+    \item \texttt{current\_employed\_disabled}
+  \end{itemize}
+  \item[] \textbf{Religious affiliation (one-hot)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{religious\_affiliation\_buddhist}
+    \item \texttt{religious\_affiliation\_hindu}
+    \item \texttt{religious\_affiliation\_jewish}
+    \item \texttt{religious\_affiliation\_mormon}
+    \item \texttt{religious\_affiliation\_muslim}
+    \item \texttt{religious\_affiliation\_protestant}
+    \item \texttt{religious\_affiliation\_roman\_catholic}
+    \item \texttt{religious\_affiliation\_unitarian}
+    \item \texttt{religious\_affiliation\_unaffiliated}
+    \item \texttt{religious\_affiliation\_other}
+  \end{itemize}
+  \item[] \textbf{Substance use \& mental health}
+  \begin{itemize}[noitemsep]
+    \item \texttt{cigarette\_use}
+    \item \texttt{alcohol\_use}
+    \item \texttt{drug\_use}
+    \item \texttt{mentalhealth}
+    \item \texttt{audit\_total}
+  \end{itemize}
+  \item[] \textbf{Drinking Motives (DMQ)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{dmq\_soc}
+    \item \texttt{dmq\_cop}
+    \item \texttt{dmq\_enh}
+    \item \texttt{dmq\_con}
+  \end{itemize}
+  \item[] \textbf{Alcohol Consequences (YAACQ)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{yaacq\_total}
+    \item \texttt{yaacq\_social}
+    \item \texttt{yaacq\_control}
+    \item \texttt{yaacq\_selfperc}
+    \item \texttt{yaacq\_selfcare}
+    \item \texttt{yaacq\_risk}
+    \item \texttt{yaacq\_academic}
+    \item \texttt{yaacq\_depend}
+    \item \texttt{yaacq\_blackout}
+  \end{itemize}
+  \item[] \textbf{NEO Personality Facets}
+  \begin{itemize}[noitemsep]
+    \item \texttt{neo\_n1}, \texttt{neo\_n2}, \texttt{neo\_n3}, \texttt{neo\_n4}, \texttt{neo\_n5}, \texttt{neo\_n6}
+    \item \texttt{neo\_e1}, \texttt{neo\_e2}, \texttt{neo\_e3}, \texttt{neo\_e4}, \texttt{neo\_e5}, \texttt{neo\_e6}
+    \item \texttt{neo\_a1}, \texttt{neo\_a2}, \texttt{neo\_a3}, \texttt{neo\_a4}, \texttt{neo\_a5}, \texttt{neo\_a6}
+    \item \texttt{neo\_o1}, \texttt{neo\_o2}, \texttt{neo\_o3}, \texttt{neo\_o4}, \texttt{neo\_o5}, \texttt{neo\_o6}
+    \item \texttt{neo\_c1}, \texttt{neo\_c2}, \texttt{neo\_c3}, \texttt{neo\_c4}, \texttt{neo\_c5}, \texttt{neo\_c6}
+  \end{itemize}
+  \item[] \textbf{Interpersonal Problems (IIP)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{iip\_dom}
+    \item \texttt{iip\_lov}
+    \item \texttt{iip\_elev}
+  \end{itemize}
+\end{itemize}
+
+\subsubsection*{ema (47 features)}
+Ecological Momentary Assessment survey features.
+AM features use the \texttt{\_am} suffix; PM features use the \texttt{\_pm} suffix.
+
+\begin{itemize}[noitemsep]
+  \item[] \textbf{AM survey (20)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{sleep\_quality\_am}
+    \item \texttt{wake\_refreshed\_am}
+    \item \texttt{happy\_am}
+    \item \texttt{nervous\_am}
+    \item \texttt{angry\_am}
+    \item \texttt{sad\_am}
+    \item \texttt{excited\_am}
+    \item \texttt{alert\_am}
+    \item \texttt{ashamed\_am}
+    \item \texttt{relaxed\_am}
+    \item \texttt{bored\_am}
+    \item \texttt{content\_am}
+    \item \texttt{stress\_am}
+    \item \texttt{prevnight\_PA\_am}
+    \item \texttt{prevnight\_NA\_am}
+    \item \texttt{consequences\_pos\_am}
+    \item \texttt{consequences\_neg\_am}
+    \item \texttt{prevnight\_alone\_TF\_am}
+    \item \texttt{num\_drinks\_am} (drinks on night $t-1$)
+    \item \texttt{prevnight\_drink\_TF\_am} (autoregressive: target at $t-1$)
+  \end{itemize}
+  \item[] \textbf{PM survey (27)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{happy\_pm}
+    \item \texttt{nervous\_pm}
+    \item \texttt{angry\_pm}
+    \item \texttt{sad\_pm}
+    \item \texttt{excited\_pm}
+    \item \texttt{alert\_pm}
+    \item \texttt{ashamed\_pm}
+    \item \texttt{relaxed\_pm}
+    \item \texttt{bored\_pm}
+    \item \texttt{content\_pm}
+    \item \texttt{stress\_pm}
+    \item \texttt{substance\_Yes\_pm}
+    \item \texttt{likely\_pm}
+    \item \texttt{urge\_pm}
+    \item \texttt{motives\_enhancement\_pm}
+    \item \texttt{motives\_social\_pm}
+    \item \texttt{motives\_conformity\_pm}
+    \item \texttt{motives\_coping\_pm}
+    \item \texttt{expect\_pos\_pm}
+    \item \texttt{expect\_neg\_pm}
+    \item \texttt{work\_stress\_pm}
+    \item \texttt{work\_control\_pm}
+    \item \texttt{general\_stress\_pm}
+    \item \texttt{social\_stress\_pm}
+    \item \texttt{social\_uplift\_pm}
+    \item \texttt{drink\_plans\_yes\_pm}
+    \item \texttt{drink\_plans\_maybe\_pm}
+  \end{itemize}
+\end{itemize}
+
+\textit{Note: PM features are shifted down by 1 row per participant and renamed with the
+\texttt{\_prev\_pm} suffix, so that at timestep $t$ the model sees PM survey responses from day $t-1$.}
+
+\subsubsection*{sensor (63 features)}
+RAPIDS phone/wearable sensor features. Sensor features use the full RAPIDS column names.
+
+\begin{itemize}[noitemsep]
+  \item[] \textbf{Activity recognition (13)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{phone\_activity\_recognition\_rapids\_count}
+    \item \texttt{phone\_activity\_recognition\_rapids\_countuniqueactivities}
+    \item \texttt{phone\_activity\_recognition\_rapids\_durationstationary}
+    \item \texttt{phone\_activity\_recognition\_rapids\_durationmobile}
+    \item \texttt{phone\_activity\_recognition\_rapids\_durationvehicle}
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_automotive} (one-hot)
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_cycling} (one-hot)
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_on\_foot} (one-hot)
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_stationary} (one-hot)
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_tilting} (one-hot)
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_unknown} (one-hot)
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_walking} (one-hot)
+    \item \texttt{phone\_activity\_recognition\_rapids\_mostcommonactivity\_running} (one-hot)
+  \end{itemize}
+  \item[] \textbf{Battery (6)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{phone\_battery\_rapids\_countdischarge}
+    \item \texttt{phone\_battery\_rapids\_sumdurationdischarge}
+    \item \texttt{phone\_battery\_rapids\_avgconsumptionrate}
+    \item \texttt{phone\_battery\_rapids\_maxconsumptionrate}
+    \item \texttt{phone\_battery\_rapids\_countcharge}
+    \item \texttt{phone\_battery\_rapids\_sumdurationcharge}
+  \end{itemize}
+  \item[] \textbf{Calls (11)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{phone\_calls\_rapids\_missed\_distinctcontacts}
+    \item \texttt{phone\_calls\_rapids\_missed\_countmostfrequentcontact}
+    \item \texttt{phone\_calls\_rapids\_incoming\_count}
+    \item \texttt{phone\_calls\_rapids\_incoming\_meanduration}
+    \item \texttt{phone\_calls\_rapids\_incoming\_minduration}
+    \item \texttt{phone\_calls\_rapids\_incoming\_modeduration}
+    \item \texttt{phone\_calls\_rapids\_incoming\_countmostfrequentcontact}
+    \item \texttt{phone\_calls\_rapids\_outgoing\_distinctcontacts}
+    \item \texttt{phone\_calls\_rapids\_outgoing\_meanduration}
+    \item \texttt{phone\_calls\_rapids\_outgoing\_minduration}
+    \item \texttt{phone\_calls\_rapids\_outgoing\_modeduration}
+    \item \texttt{phone\_calls\_rapids\_outgoing\_countmostfrequentcontact}
+  \end{itemize}
+  \item[] \textbf{Data yield (2)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{phone\_data\_yield\_rapids\_ratiovalidyieldedminutes}
+    \item \texttt{phone\_data\_yield\_rapids\_ratiovalidyieldedhours}
+  \end{itemize}
+  \item[] \textbf{Locations (17)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{phone\_locations\_doryab\_avgspeed}
+    \item \texttt{phone\_locations\_doryab\_avglengthstayatclusters}
+    \item \texttt{phone\_locations\_doryab\_timeattop1location}
+    \item \texttt{phone\_locations\_doryab\_totaldistance}
+    \item \texttt{phone\_locations\_doryab\_loglocationvariance}
+    \item \texttt{phone\_locations\_doryab\_numberofsignificantplaces}
+    \item \texttt{phone\_locations\_doryab\_timeattop2location}
+    \item \texttt{phone\_locations\_doryab\_timeattop3location}
+    \item \texttt{phone\_locations\_doryab\_minutesdataused}
+    \item \texttt{phone\_locations\_doryab\_stdlengthstayatclusters}
+    \item \texttt{phone\_locations\_doryab\_minlengthstayatclusters}
+    \item \texttt{phone\_locations\_doryab\_numberlocationtransitions}
+    \item \texttt{phone\_locations\_doryab\_locationentropy}
+    \item \texttt{phone\_locations\_doryab\_normalizedlocationentropy}
+    \item \texttt{phone\_locations\_doryab\_movingtostaticratio}
+    \item \texttt{phone\_locations\_doryab\_outlierstimepercent}
+    \item \texttt{phone\_locations\_doryab\_timeathome}
+  \end{itemize}
+  \item[] \textbf{Screen (7)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{phone\_screen\_rapids\_countepisodeunlock}
+    \item \texttt{phone\_screen\_rapids\_sumdurationunlock}
+    \item \texttt{phone\_screen\_rapids\_maxdurationunlock}
+    \item \texttt{phone\_screen\_rapids\_mindurationunlock}
+    \item \texttt{phone\_screen\_rapids\_avgdurationunlock}
+    \item \texttt{phone\_screen\_rapids\_stddurationunlock}
+    \item \texttt{phone\_screen\_rapids\_firstuseafter00unlock}
+  \end{itemize}
+  \item[] \textbf{Wi-Fi (3)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{phone\_wifi\_connected\_rapids\_countscans}
+    \item \texttt{phone\_wifi\_connected\_rapids\_uniquedevices}
+    \item \texttt{phone\_wifi\_connected\_rapids\_countscansmostuniquedevice}
+  \end{itemize}
+\end{itemize}
+
+\textit{Note: Sensor features are shifted down by 1 row per participant and renamed with the
+\texttt{\_prev\_day} suffix, so that at timestep $t$ the model sees sensor data from day $t-1$.}
+
+\subsection{Participant Filtering}
+
+Participants are excluded from all feature set conditions before any experiment is run.
+The same filtering criteria are applied regardless of which feature set is used,
+ensuring the participant pool is identical across all conditions.
+
+\begin{itemize}[noitemsep]
+  \item \textbf{Minimum observations} (\texttt{min\_obs = 60}): exclude participant if
+        fewer than 60 timepoints have at least one non-NaN EMA or sensor value.
+  \item \textbf{EMA missingness} (\texttt{max\_ema\_missing = 0.5}): exclude participant
+        if more than 50\% of timepoints have all EMA columns NaN.
+  \item \textbf{Sensor missingness} (\texttt{max\_sensor\_missing = 0.5}): exclude
+        participant if more than 50\% of timepoints have all sensor columns NaN.
+\end{itemize}
+
+\noindent Filtering is applied after gap-filling (missing dates are inserted as NaN rows),
+so missingness fractions reflect the full date range of each participant's study period.
+
+\subsection{Feature Set Combinations}
+
+\begin{longtable}{@{}ccccc@{}}
+\toprule
+\textbf{baseline} & \textbf{demographics} & \textbf{ema} & \textbf{sensor} & \textbf{num\_features} \\
+\midrule
+$\checkmark$ &              &              &              & 3   \\
+$\checkmark$ & $\checkmark$ &              &              & 100 \\
+$\checkmark$ & $\checkmark$ & $\checkmark$ &              & 147 \\
+$\checkmark$ & $\checkmark$ &              & $\checkmark$ & 163 \\
+$\checkmark$ & $\checkmark$ & $\checkmark$ & $\checkmark$ & 210 \\
+\bottomrule
+\end{longtable}
+
+
+\newpage
+% ============================================================
+\section{Adaptation Methods}
+% ============================================================
+
+In this section we discuss the four adaptation methods to be compared:
+\textbf{MAML}, \textbf{Joint GRU}, \textbf{Pretrained + 1 Step}, and \textbf{Adam from Scratch}.
+Each method is described in the subsections below.
+
+\medskip
+\noindent\textbf{Setup.}
+For ease of exposition, suppose we have 10 participants.
+The time series for each participant is split chronologically into a
+\textbf{support set} (earliest 30\% of days) and a \textbf{query set} (remaining 70\%).
+Each method uses the meta-train participants and the support set of the meta-test participant
+differently (described below), and is evaluated on the query set of the meta-test participant.
+Performance is reported as accuracy averaged over all held-out participants
+in a Leave-One-Out scheme.
+
+\noindent\textbf{MAML}
+\begin{itemize}[noitemsep]
+  \item \textbf{Train:} 9 ppts
+  \item \textbf{Adapt:} support set of held-out ppt
+  \item \textbf{Test:} query set of held-out ppt
+  \item \textbf{Comments:} MAML approximates individual-specific models with 1-step gradient updates from a common initialization.
+\end{itemize}
+
+\medskip
+\noindent\textbf{Joint GRU}
+\begin{itemize}[noitemsep]
+  \item \textbf{Train:} 9 ppts + support set of held-out ppt
+  \item \textbf{Adapt:} N/A
+  \item \textbf{Test:} query set of held-out ppt
+  \item \textbf{Comments:} Fits a single GRU with shared weights across all participants, trained by averaging the per-participant cross-entropy loss over all sequences with the same network.
+\end{itemize}
+
+\medskip
+\noindent\textbf{Pretrained + 1 Step}
+\begin{itemize}[noitemsep]
+  \item \textbf{Train:} 9 ppts
+  \item \textbf{Adapt:} 1 GD step on support set of held-out ppt
+  \item \textbf{Test:} query set of held-out ppt
+  \item \textbf{Comments:} Pretrains jointly on meta-train participants, then takes a single gradient step on the test support. Unlike MAML, the pretraining is not meta-optimised for fast adaptation.
+\end{itemize}
+
+\medskip
+\noindent\textbf{Adam from Scratch}
+\begin{itemize}[noitemsep]
+  \item \textbf{Train:} support set of held-out ppt only
+  \item \textbf{Adapt:} N/A
+  \item \textbf{Test:} query set of held-out ppt
+  \item \textbf{Comments:} No information from other participants is used. Trains on the test support set only. Serves as a lower-bound baseline.
+\end{itemize}
+
+\newpage
+% ============================================================
+\section{Factorial Design}
+% ============================================================
+
+The experiment follows a factorial design with two crossed factors and one nested factor:
+
+\begin{itemize}[noitemsep]
+  \item[] \textbf{Factor 1: Feature set (8 conditions)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{baseline}
+    \item \texttt{baseline+demographics}
+    \item \texttt{baseline+demographics+ema}
+    \item \texttt{baseline+demographics+sensor}
+    \item \texttt{all}
+    \item \texttt{baseline+demographics+ema+centering}
+    \item \texttt{baseline+demographics+sensor+centering}
+    \item \texttt{all+centering}
+  \end{itemize}
+  \item[] \textbf{Factor 2: Adaptation method (4 levels)}
+  \begin{itemize}[noitemsep]
+    \item \texttt{maml}
+    \item \texttt{joint\_gru}
+    \item \texttt{pretrained\_1step}
+    \item \texttt{adam\_scratch}
+  \end{itemize}
+\end{itemize}
+
+\medskip
+\noindent\textbf{Note on centering.}
+Running average centering (see Section~\ref{sec:centering}) applies only to feature sets
+that include EMA or sensor variables --- the two components of the decomposition are
+undefined for the time-invariant baseline temporal features (\texttt{day\_of\_week},
+\texttt{study\_day}, \texttt{is\_weekend}) and demographics. Feature sets
+\texttt{baseline} and \texttt{baseline+demographics} therefore have no centering variant.
+
+\medskip
+This yields $8 \times 4 = 32$ cells in total.
+Each cell is evaluated using the LOO scheme described in Section~2,
+producing a mean accuracy across all held-out participants.
+
+\newpage
+% ============================================================
+\section{Comparison of Cell Means}
+% ============================================================
+
+After training, we compare mean accuracy across cells to assess the effect of each factor
+and their interactions. The unit of analysis is the per-participant query-set accuracy,
+averaged within each cell.
+
+\medskip
+\noindent\textbf{Concern: dependent observations.}
+The $N$ per-participant accuracies within a cell are \emph{not} independent.
+In the LOO scheme, the model evaluated on participant $k$ was trained on participants
+$\{1,\ldots,N\} \setminus \{k\}$, and the model evaluated on participant $j$ was trained on
+$\{1,\ldots,N\} \setminus \{j\}$.
+These two training sets overlap in $N-2$ participants, so $a_k$ and $a_j$ are correlated ---
+both reflect a model shaped by most of the same data.
+
+\textit{Concrete example.}
+Suppose $N = 10$ and we compare MAML vs.\ Joint GRU.
+For each participant $k$ we obtain a difference $d_k = a_k^{\mathrm{MAML}} - a_k^{\mathrm{JointGRU}}$.
+The question is whether $d_1, d_2, \ldots, d_{10}$ are independent.
+They are not: the MAML model for participant~1 was trained on $\{2,\ldots,10\}$,
+and the MAML model for participant~2 was trained on $\{1,3,\ldots,10\}$ ---
+sharing 8 of 9 training participants.
+A particularly influential participant in the shared training data
+(e.g., an outlier in drinking patterns) will shift both $a_1^{\mathrm{MAML}}$ and $a_2^{\mathrm{MAML}}$
+in the same direction, inducing positive correlation between $d_1$ and $d_2$.
+The same applies to Joint GRU, so the differences $d_k$ are correlated across participants.
+
+\medskip
+\noindent\textbf{Potential solution: infinitesimal jackknife.}
+The infinitesimal jackknife estimates the variance of a statistic by perturbing
+the weights on training observations infinitesimally, rather than by refitting the model
+on each leave-one-out fold.
+This is particularly attractive here because it avoids retraining the GRU $N$ times
+per cell --- instead, the influence of each training participant on the final model
+is approximated from a single fit using gradient information.
+
+\medskip
+\noindent\textit{Note on mixed-effects models.}
+A natural instinct is to use a mixed-effects model with participant as a random effect.
+However, this assumes that the random effects for different participants are independent.
+This assumption is violated here: $a_k$ and $a_j$ are correlated due to overlapping
+training sets, so the independence-across-clusters assumption of mixed-effects models
+does not hold in this LOO setting.
+
+\newpage
+% ============================================================
+\section{Hyperparameters}
+% ============================================================
+
+\begin{longtable}{@{}llp{5cm}p{4cm}@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Description} & \textbf{Used by} \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Shared}} \\[2pt]
+\texttt{support\_fraction} & 0.3   & Fraction of earliest days used as support set; remaining 70\% is the query set. & All methods \\
+\texttt{hidden\_dim}       & 32    & GRU hidden state dimension. & All methods \\
+\texttt{meta\_lr}          & 0.01  & Adam learning rate. For MAML, this is the outer-loop meta-optimizer rate; for all other methods, it is reused as the standard training learning rate. & All methods \\[10pt]
+\multicolumn{4}{@{}l}{\textit{MAML-specific}} \\[2pt]
+\texttt{meta\_steps}  & 200 & Number of outer meta-gradient updates. & MAML \\
+\texttt{inner\_steps} & 1   & Number of inner-loop gradient steps per task per meta-step. & MAML \\[10pt]
+\multicolumn{4}{@{}l}{\textit{Adaptation step}} \\[2pt]
+\texttt{inner\_lr} & 0.01 & Step size for gradient-based adaptation on the support set. & MAML, Pretrained+1Step \\[10pt]
+\multicolumn{4}{@{}l}{\textit{Joint training}} \\[2pt]
+\texttt{train\_steps} & 200 & Number of Adam gradient steps for joint/pretrain/scratch training. & Joint GRU, Pretrained+1Step, Adam Scratch \\
+\bottomrule
+\end{longtable}
+
+\newpage
+% ============================================================
+\section{GRU Input Structure}
+% ============================================================
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{resources/training_example_workflow.png}
+  \caption{Illustration of how data are fed into the GRU at each timepoint.}
+\end{figure}
+
+\newpage
+% ============================================================
+\section{Running Average Decomposition}
+\label{sec:centering}
+% ============================================================
+
+\subsection{Motivation}
+
+EMA and sensor features are measured repeatedly over the course of the study and may exhibit
+slow within-person trends or drifts. Absolute feature values conflate a participant's stable
+baseline level with day-to-day deviations from that baseline. The running average decomposition
+separates these two components, giving the model explicit access to (a) the participant's
+cumulative baseline at each timepoint and (b) how today's observation departs from it.
+
+\subsection{Transformation}
+
+For each EMA and sensor feature $x_t$ (excluding the three baseline temporal features and
+time-invariant demographics), the original column is replaced by two columns:
+
+\begin{itemize}[noitemsep]
+  \item $\bar{x}_t$ (\texttt{\_running\_avg}): the expanding mean of all non-missing
+        observations up to and including timestep $t$.
+  \item $\tilde{x}_t = x_t - \bar{x}_t$ (\texttt{\_centered}): the deviation from the
+        running mean.
+\end{itemize}
+
+Together $\bar{x}_t + \tilde{x}_t = x_t$, so no information is lost.
+The transformation is applied independently to the support and query splits
+to prevent leakage from query observations into the support baseline.
+
+\subsection{Missing Data and Masking}
+
+Because missing values are encoded as 0 in the saved CSVs (with missingness captured in
+a separate \texttt{\_missing} mask column), the running average must be computed only over
+non-missing observations. This creates two distinct cases:
+
+\begin{itemize}
+  \item \textbf{$x_t$ is observed.} Both $\bar{x}_t$ and $\tilde{x}_t$ are well-defined.
+        The running average includes at least the current observation, so it is never
+        undefined when the original is present.
+
+  \item \textbf{$x_t$ is missing.} $\tilde{x}_t$ is undefined --- there is no deviation
+        to report. For $\bar{x}_t$, two sub-cases arise:
+        \begin{itemize}[noitemsep]
+          \item \textit{Prior observations exist:} $\bar{x}_t$ carries forward the running
+                average from the last observed timestep. This is a valid estimate of the
+                participant's baseline at time $t$, even without a new observation.
+          \item \textit{No prior observations exist} (e.g., all leading days are missing):
+                $\bar{x}_t$ is also undefined.
+        \end{itemize}
+\end{itemize}
+
+This necessitates two separate missingness masks per decomposed feature:
+
+\begin{itemize}[noitemsep]
+  \item \texttt{\_centered\_missing}: identical to the original missingness mask.
+  \item \texttt{\_running\_avg\_missing}: 1 only before the first valid observation
+        is seen; 0 thereafter (including timesteps where $x_t$ is missing but prior
+        observations exist).
+\end{itemize}
+
+\subsection{Open Question: Carry-Forward Treatment}
+
+When $x_t$ is missing but $\bar{x}_t$ carries forward from a prior valid observation,
+the running average is a reasonable estimate of the participant's current baseline.
+However, its uncertainty increases over long missing stretches. An alternative is to
+flag $\bar{x}_t$ as missing whenever $x_t$ is missing, discarding the carry-forward
+entirely. This is more conservative but loses baseline information during missing periods.
+The current implementation uses the carry-forward (two separate masks), pending discussion.
+
+\newpage
+% ============================================================
+\section{Changelog}
+% ============================================================
+
+\begin{itemize}[noitemsep]
+  \item \textbf{2026-04-08} --- Document created. Sections on feature groups, adaptation methods, factorial design, comparison of cell means, hyperparameters, and GRU input structure. All sections are subject to change.
+  \item \textbf{2026-04-13} --- Added running average decomposition as a centering factor (Section~\ref{sec:centering}). Updated factorial design: centering applies only to EMA/sensor feature sets, yielding 8 feature set conditions and 32 total cells ($8 \times 4$). Added participant filtering criteria (Section~1.2). Implementation merged into \texttt{scripts/\allowbreak{}preprocessing/\allowbreak{}save\_individual\_tasks.py}.
+\end{itemize}
+
+\end{document}

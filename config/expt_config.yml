@@ -1,0 +1,15 @@
+# Experiment configuration — outer cross-validation design.
+# These settings are consumed by save_individual_tasks.py, which writes
+# outer_fold_groupings.json to the individual_ppts output directory.
+# group_cv_experiment.py reads that file — do NOT change these after
+# preprocessing without re-running save_individual_tasks.py.
+
+n_outer_fold_groups: 5   # number of groups for leave-one-group-out CV
+outer_fold_seed: 42      # RNG seed for participant-to-group assignment
+n_outer_fold_reps: 10    # repetitions of the whole k-fold split (repeated CV).
+                         # Repetition r reassigns participants to groups using
+                         # seed (outer_fold_seed + r), so rep 0 reproduces the
+                         # single-split behaviour exactly. Applies to the group
+                         # hold-out arm only: the time hold-out split is
+                         # deterministic (first 70% / last 30% of each
+                         # participant's days), so repeating it changes nothing.
