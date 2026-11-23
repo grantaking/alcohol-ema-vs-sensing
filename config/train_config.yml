@@ -1,0 +1,70 @@
+# Training configuration for the LOO experiment.
+
+# Data splitting
+support_fraction: 0.3  # fraction of earliest days used as support set (rest = query)
+chunk_size: 7          # chop sequences into non-overlapping windows of this length (null = no chunking)
+
+# Model
+hidden_dim: 8
+dropout: 0.5
+weight_decay: 0.1
+
+# MAML
+meta_steps: 500
+meta_lr: 0.01
+inner_lr: 0.01
+inner_steps: 1
+
+# Joint GRU / pretrained_1step / adam_scratch
+train_steps: 500
+
+# Reproducibility
+torch_seed: 42    # seeds model weight initialization in all run_* functions
+tune_seed: 42     # seeds Optuna TPE sampler and inner fold shuffling in HPO
+shuffle_seed: 42  # seeds participant/group assignment shuffling
+
+# HPO settings
+hpo_n_trials: 30   # number of Optuna trials per group
+hpo_n_folds: 5     # inner CV folds for HPO
+
+# HPO timeouts (null = no limit). For a 48h SLURM job with 5 inner folds:
+#   trial_time_limit_s caps per-fold training (so a trial is <= n_folds * cap),
+#   hpo_time_budget_s caps total HPO wall-clock (Tune returns best-so-far).
+#   Worst case job ~= hpo_time_budget_s + n_folds*trial_time_limit_s + 1 final fit.
+trial_time_limit_s: 7200    # 2h per inner fold (also bounds the final fit)
+hpo_time_budget_s: 108000   # 30h total HPO budget
+
+# Within-person temporal holdout (scripts/experiments/custom_holdout_time.py).
+# Each participant's days split chronologically:
+#   full  -> early (first early_fraction)      + late (rest, the test target)
+#   early -> early_train                       + early_holdout (HPO score slice)
+#           where early_holdout = last hpo_holdout_fraction of early
+#   meta_fraction = support/query split within a training range, for MAML.
+holdout_time_early_fraction: 0.7
+holdout_time_hpo_holdout_fraction: 0.3
+holdout_time_meta_fraction: 0.5
+
+# HPO search space (used by scripts/experiments/hpo.py)
+# Each entry: dist = loguniform | uniform | choice
+#   loguniform / uniform: low, high
+#   choice: values (list)
+hpo_search_space:
+  meta_lr:
+    dist: loguniform
+    low: 1.0e-4
+    high: 1.0e-1
+  inner_lr:
+    dist: loguniform
+    low: 1.0e-4
+    high: 1.0e-1
+  hidden_dim:
+    dist: choice
+    values: [8, 16, 32, 64]
+  dropout:
+    dist: uniform
+    low: 0.1
+    high: 0.5
+  weight_decay:
+    dist: loguniform
+    low: 1.0e-4
+    high: 1.0e-1

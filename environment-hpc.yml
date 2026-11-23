@@ -1,0 +1,31 @@
+name: alcoholmaml
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - pytorch
+  - pytorch-cuda=12.1
+  - pytest
+  - matplotlib
+  - scipy
+  - seaborn
+  - conda-forge::quarto
+  - r-dplyr
+  - r-tidyr
+  - r-readr
+  - r-stringr
+  - r-testthat
+  - r-ggplot2
+  - r-knitr
+  - r-kableextra
+  - r-rmarkdown
+  - r-scales
+  - r-yaml
+  - pip:
+    - ray[tune]
+    - optuna
+    - autogluon.tabular[lightgbm,xgboost,catboost,fastai]==1.6.3

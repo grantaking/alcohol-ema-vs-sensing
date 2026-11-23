@@ -1,0 +1,10 @@
+# Known data corrections applied by scripts/preprocessing/apply_data_corrections.R.
+# Corrected output is written alongside source files in data/ema/processed/;
+# source files are never modified.
+
+pid_remappings:
+  # Maps erroneous PID -> correct PID in am_data (am_bing.csv).
+  # Source of error: trailing digits appended to PIDs in raw CHEEARS AM EMA export.
+  p2622: p262
+  p2822: p282
+  p2899: p289

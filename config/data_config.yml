@@ -1,0 +1,496 @@
+# Data configuration: input files, participant filtering, outcomes, and
+# feature groups. Read by the preprocessing scripts and every experiment.
+
+# Input data files (relative to repo root).
+# Update these when switching to a new preprocessed AM/PM dataset.
+files:
+  # Source files — never modified, not cleared by reset_preprocessing.sh
+  am_data:           data/ema/source/am_bing.csv
+  pm_data:           data/ema/source/pm_bing.csv
+  sensor_data:       data/sensor/source/all_sensor_features_deidentified_cleaned_rapids.csv
+  demographics_raw_data: data/demographics/source/CHEEARSBaseline_59var.csv
+  # Processed files — outputs of preprocessing scripts, cleared by reset_preprocessing.sh
+  am_data_corrected:        data/ema/processed/am_bing_corrected.csv        # output of apply_data_corrections.R
+  pm_data_corrected:        data/ema/processed/pm_bing_corrected.csv        # output of apply_data_corrections.R
+  demographics_data:        data/demographics/processed/demographics_recoded.csv  # output of recode_demographics.R
+
+
+# Participant filtering thresholds applied in save_individual_tasks.py.
+filtering:
+  min_obs: 60            # minimum observations (non-NaN EMA or sensor rows) to include a participant
+  max_ema_missing: 0.5   # exclude participant if >X fraction of timepoints are all-NaN EMA
+  max_sensor_missing: 0.5  # exclude participant if >X fraction of timepoints are all-NaN sensor
+
+
+# Column name mappings — update if your CSV uses different names.
+columns:
+  pid:    PID         # participant ID column
+  date:   Date        # date column
+  target: next_AM_drink_TF    # the outcome the pipeline currently builds; pick one of outcomes_available
+
+# Outcomes the preprocessing pipeline derives. All three live in
+# combined_EMA_sensor_blocked.csv; `columns.target` above selects which one
+# save_individual_tasks.py writes into the per-participant y files, so switching
+# outcome means re-running preprocessing (the x files are unaffected).
+#
+# They are NEVER features: resolve_features() builds the feature list from
+# feature_groups by name, so a column that is not in a group cannot leak in.
+outcomes_available:
+  next_AM_drink_TF:
+    kind: binary
+    description: any drinking on night t
+    derived_in: combine_EMA.R
+  next_AM_num_drinks:
+    kind: count
+    description: number of drinks on night t; 0 on non-drinking nights, so zero-inflated
+    derived_in: combine_EMA.R
+  next_AM_binge_TF:
+    kind: binary
+    description: NIAAA-defined binge on night t (>= 4 drinks female, >= 5 male)
+    derived_in: combine_EMA_sensor.R
+
+# NIAAA binge thresholds, applied in combine_EMA_sensor.R after demographics are
+# joined (sex is not available before that step).
+#
+# !! VERIFY `code` AGAINST THE RAW BASELINE FILE BEFORE THE FIRST RUN. !!
+# `sex` is passed through un-recoded, so these are the raw integer codes from
+# CHEEARSBaseline_59var.csv and the mapping below is a placeholder, not a fact.
+# combine_EMA_sensor.R stops with an error if the codes it observes in the data
+# are not exactly the ones listed here, so a wrong guess fails loudly rather
+# than silently assigning the wrong threshold to one sex.
+binge_definition:
+  sex_column: sex
+  thresholds:
+    - code: 0
+      label: male
+      min_drinks: 5
+    - code: 1
+      label: female
+      min_drinks: 4
+  # Rows whose `sex` code is not listed above, and rows with no `sex` at all.
+  # Confirmed 2026-10-09: the baseline file is 0 = male, 1 = female, plus two
+  # participants coded 2 and two with no value. All four are given the female
+  # threshold. combine_EMA_sensor.R warns and reports how many
+  # rows took this branch, so the count is visible in every preprocessing log.
+  fallback:
+    min_drinks: 4
+    label: unlisted or missing sex (assigned the female threshold)
+
+# Demographics recoding — applied by recode_demographics.R before the pipeline join.
+# Columns listed here are one-hot encoded; keys are integer codes in the raw data,
+# values are the label used as the column name suffix (e.g. religious_affiliation_buddhist).
+# All other demographic columns are kept as-is (binary or ordinal integers).
+demographics_recoding:
+  one_hot:
+    religious_affiliation:
+      0: buddhist
+      1: hindu
+      2: jewish
+      3: mormon
+      4: muslim
+      5: protestant
+      6: roman_catholic
+      7: unitarian
+      8: unaffiliated
+      9: other
+    current_employed:
+      0: fulltime
+      1: parttime
+      2: unemployed_looking
+      3: unemployed_not_looking
+      4: retired
+      5: student
+      6: homemaker
+      7: self_employed
+      8: disabled
+
+
+# Hourly sensor time blocks.
+# Each block is a half-open [start_hour, end_hour) range (Python range() / slice
+# convention): start is included, end is excluded. start in [0,23], end in [1,24].
+# An hour h belongs to a block iff start <= h < end. Hours not covered by any
+# block are dropped before averaging.
+# combine_EMA_sensor.R uses these to assign each hourly row to a window,
+# then averages within (pid, Date, window) and pivots wide.
+sensor_time_blocks:
+  s0e7:   [0,  7]   # 12:00am–6:59am
+  s7e13:  [7,  13]  # 7:00am–12:59pm
+  s13e22: [13, 22]  # 1:00pm–9:59pm  (10:00pm–11:59pm dropped)
+
+
+# Raw sensor columns to select from the CSV before aggregation.
+# These are the pre-encoding column names as they appear in the hourly RAPIDS output.
+# Many daily-only RAPIDS features (location clustering / avg|min|std stay length,
+# top-N locations, total distance, number of significant places, battery
+# max-consumption/charge duration, call mean/mode durations, screen sum/max/std
+# duration and first-use-after-midnight) are NOT produced at hourly granularity and
+# so are absent from this CSV — they are intentionally omitted here.
+# phone_activity_recognition_rapids_mostcommonactivity is categorical and will be
+# one-hot encoded into 8 dummies before averaging.
+sensor_columns_to_use:
+  # Activity recognition
+  - phone_activity_recognition_rapids_count
+  - phone_activity_recognition_rapids_countuniqueactivities
+  - phone_activity_recognition_rapids_durationstationary
+  - phone_activity_recognition_rapids_durationmobile
+  - phone_activity_recognition_rapids_durationvehicle
+  - phone_activity_recognition_rapids_mostcommonactivity   # categorical -> one-hot before averaging
+  # Battery
+  - phone_battery_rapids_countdischarge
+  - phone_battery_rapids_sumdurationdischarge
+  - phone_battery_rapids_avgconsumptionrate
+  - phone_battery_rapids_countcharge
+  # Calls
+  - phone_calls_rapids_missed_distinctcontacts
+  - phone_calls_rapids_missed_countmostfrequentcontact
+  - phone_calls_rapids_incoming_minduration
+  - phone_calls_rapids_incoming_countmostfrequentcontact
+  - phone_calls_rapids_outgoing_distinctcontacts
+  - phone_calls_rapids_outgoing_minduration
+  - phone_calls_rapids_outgoing_countmostfrequentcontact
+  # Data yield — excluded: for data quality checks only, not features
+  # - phone_data_yield_rapids_ratiovalidyieldedminutes
+  # Locations
+  - phone_locations_doryab_loglocationvariance
+  - phone_locations_doryab_varspeed
+  - phone_locations_doryab_minutesdataused
+  - phone_locations_doryab_numberlocationtransitions
+  - phone_locations_doryab_movingtostaticratio
+  - phone_locations_doryab_outlierstimepercent
+  - phone_locations_doryab_timeathome
+  # - phone_locations_doryab_locationentropy          excluded: NA when entropy is ill-defined, not when data is missing
+  # Screen
+  - phone_screen_rapids_countepisodeunlock
+  - phone_screen_rapids_mindurationunlock
+  - phone_screen_rapids_avgdurationunlock
+  # Wi-Fi
+  - phone_wifi_connected_rapids_countscans
+  - phone_wifi_connected_rapids_uniquedevices
+  - phone_wifi_connected_rapids_countscansmostuniquedevice
+
+
+# Feature group definitions.
+# baseline_dow is always required. numdays (study_day) is an optional add-on.
+# Standard prefix is baseline_dow+numdays; baseline_dow alone is the minimal exception.
+# Valid --features values:
+#   baseline_dow                              → day-of-week only (minimal exception)
+#   baseline_dow+numdays                      → + study day index (standard minimal)
+#   baseline_dow+numdays+demographics         → + baseline survey features
+#   baseline_dow+numdays+demographics+ema     → + EMA survey features
+#   baseline_dow+numdays+demographics+sensor  → + phone/wearable sensor features
+#   all                                       → baseline_dow+numdays+demographics+ema+sensor
+
+feature_groups:
+
+  baseline_dow:
+    # Day-of-week one-hots. Always required. NOT raw CSV columns — recomputed from Date.
+    - day_0              # one-hot: Monday
+    - day_1              # one-hot: Tuesday
+    - day_2              # one-hot: Wednesday
+    - day_3              # one-hot: Thursday
+    - day_4              # one-hot: Friday
+    - day_5              # one-hot: Saturday
+    - day_6              # one-hot: Sunday
+
+  numdays:
+    # Linear study day index. Optional add-on; omit to ablate the time trend.
+    # NOT a raw CSV column — recomputed from Date after gap-filling.
+    - study_day          # integer day index since participant start
+
+  ema_no_drink_intent:
+    # EMA features excluding direct drinking-intention items.
+    # Use alone to evaluate prediction from mood/affect/context without explicit intent signals.
+    # AM survey features (_am suffix)
+    - sleep_quality_am
+    - wake_refreshed_am
+    - happy_am
+    - nervous_am
+    - angry_am
+    - sad_am
+    - excited_am
+    - alert_am
+    - ashamed_am
+    - relaxed_am
+    - bored_am
+    - content_am
+    - stress_am
+    - prevnight_PA_am
+    - prevnight_NA_am
+    - consequences_pos_am
+    - consequences_neg_am
+    - prevnight_alone_TF_am
+    - num_drinks_am           # actually prevnight_num_drinks: count of drinks on night t-1, reported AM day t
+    - prevnight_drink_TF_am  # previous target value (= next_AM_drink_TF_{t-1}); used autoregressively
+    # PM survey features (_pm suffix; ema_loader renames to _prev_pm)
+    - happy_pm
+    - nervous_pm
+    - angry_pm
+    - sad_pm
+    - excited_pm
+    - alert_pm
+    - ashamed_pm
+    - relaxed_pm
+    - bored_pm
+    - content_pm
+    - stress_pm
+    - substance_Yes_pm
+    - urge_pm
+    - motives_enhancement_pm
+    - motives_social_pm
+    - motives_conformity_pm
+    - motives_coping_pm
+    - expect_pos_pm
+    - expect_neg_pm
+    - work_stress_pm
+    - work_control_pm
+    - general_stress_pm
+    - social_stress_pm
+    - social_uplift_pm
+
+  ema_drink_intent:
+    # Direct drinking-intention items from the PM survey.
+    # Combine with ema_no_drink_intent for the full EMA feature set.
+    - likely_pm
+    - drink_plans_yes_pm
+    - drink_plans_maybe_pm
+
+  ema_likelihood:
+    # The self-rated likelihood item on its own, as a narrower alternative to
+    # the three-item ema_drink_intent block. The reported feature sets use this for
+    # the intention contrast, while the all-EMA sets keep the full block.
+    # It is a strict subset of ema_drink_intent, so a feature set should
+    # request one or the other and never both; resolve_features de-duplicates
+    # if that ever happens, and 'all' takes the full block.
+    - likely_pm
+
+  sensor_s0e7:
+    # RAPIDS phone sensor features averaged over midnight–6:59am.
+    # Expanded from sensor_columns_to_use in combine_EMA_sensor.R.
+    # All columns are shifted by 1 day in ema_loader.py (_prev_day suffix).
+    # mostcommonactivity one-hot encoded before averaging (8 levels, always present).
+    # Data yield excluded (quality-check only); locationentropy excluded (ill-defined NAs).
+    # Activity recognition
+    - phone_activity_recognition_rapids_count_s0e7
+    - phone_activity_recognition_rapids_countuniqueactivities_s0e7
+    - phone_activity_recognition_rapids_durationstationary_s0e7
+    - phone_activity_recognition_rapids_durationmobile_s0e7
+    - phone_activity_recognition_rapids_durationvehicle_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_automotive_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_cycling_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_on_foot_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_stationary_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_tilting_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_unknown_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_walking_s0e7
+    - phone_activity_recognition_rapids_mostcommonactivity_running_s0e7
+    # Battery
+    - phone_battery_rapids_countdischarge_s0e7
+    - phone_battery_rapids_sumdurationdischarge_s0e7
+    - phone_battery_rapids_avgconsumptionrate_s0e7
+    - phone_battery_rapids_countcharge_s0e7
+    # Calls
+    - phone_calls_rapids_missed_distinctcontacts_s0e7
+    - phone_calls_rapids_missed_countmostfrequentcontact_s0e7
+    - phone_calls_rapids_incoming_minduration_s0e7
+    - phone_calls_rapids_incoming_countmostfrequentcontact_s0e7
+    - phone_calls_rapids_outgoing_distinctcontacts_s0e7
+    - phone_calls_rapids_outgoing_minduration_s0e7
+    - phone_calls_rapids_outgoing_countmostfrequentcontact_s0e7
+    # Locations
+    - phone_locations_doryab_loglocationvariance_s0e7
+    - phone_locations_doryab_varspeed_s0e7
+    - phone_locations_doryab_minutesdataused_s0e7
+    - phone_locations_doryab_numberlocationtransitions_s0e7
+    - phone_locations_doryab_movingtostaticratio_s0e7
+    - phone_locations_doryab_outlierstimepercent_s0e7
+    - phone_locations_doryab_timeathome_s0e7
+    # Screen
+    - phone_screen_rapids_countepisodeunlock_s0e7
+    - phone_screen_rapids_mindurationunlock_s0e7
+    - phone_screen_rapids_avgdurationunlock_s0e7
+    # Wi-Fi
+    - phone_wifi_connected_rapids_countscans_s0e7
+    - phone_wifi_connected_rapids_uniquedevices_s0e7
+    - phone_wifi_connected_rapids_countscansmostuniquedevice_s0e7
+
+  sensor_s7e13:
+    # RAPIDS phone sensor features averaged over 7:00am–12:59pm.
+    # Activity recognition
+    - phone_activity_recognition_rapids_count_s7e13
+    - phone_activity_recognition_rapids_countuniqueactivities_s7e13
+    - phone_activity_recognition_rapids_durationstationary_s7e13
+    - phone_activity_recognition_rapids_durationmobile_s7e13
+    - phone_activity_recognition_rapids_durationvehicle_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_automotive_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_cycling_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_on_foot_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_stationary_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_tilting_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_unknown_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_walking_s7e13
+    - phone_activity_recognition_rapids_mostcommonactivity_running_s7e13
+    # Battery
+    - phone_battery_rapids_countdischarge_s7e13
+    - phone_battery_rapids_sumdurationdischarge_s7e13
+    - phone_battery_rapids_avgconsumptionrate_s7e13
+    - phone_battery_rapids_countcharge_s7e13
+    # Calls
+    - phone_calls_rapids_missed_distinctcontacts_s7e13
+    - phone_calls_rapids_missed_countmostfrequentcontact_s7e13
+    - phone_calls_rapids_incoming_minduration_s7e13
+    - phone_calls_rapids_incoming_countmostfrequentcontact_s7e13
+    - phone_calls_rapids_outgoing_distinctcontacts_s7e13
+    - phone_calls_rapids_outgoing_minduration_s7e13
+    - phone_calls_rapids_outgoing_countmostfrequentcontact_s7e13
+    # Locations
+    - phone_locations_doryab_loglocationvariance_s7e13
+    - phone_locations_doryab_varspeed_s7e13
+    - phone_locations_doryab_minutesdataused_s7e13
+    - phone_locations_doryab_numberlocationtransitions_s7e13
+    - phone_locations_doryab_movingtostaticratio_s7e13
+    - phone_locations_doryab_outlierstimepercent_s7e13
+    - phone_locations_doryab_timeathome_s7e13
+    # Screen
+    - phone_screen_rapids_countepisodeunlock_s7e13
+    - phone_screen_rapids_mindurationunlock_s7e13
+    - phone_screen_rapids_avgdurationunlock_s7e13
+    # Wi-Fi
+    - phone_wifi_connected_rapids_countscans_s7e13
+    - phone_wifi_connected_rapids_uniquedevices_s7e13
+    - phone_wifi_connected_rapids_countscansmostuniquedevice_s7e13
+
+  sensor_s13e22:
+    # RAPIDS phone sensor features averaged over 1:00pm–9:59pm.
+    # Activity recognition
+    - phone_activity_recognition_rapids_count_s13e22
+    - phone_activity_recognition_rapids_countuniqueactivities_s13e22
+    - phone_activity_recognition_rapids_durationstationary_s13e22
+    - phone_activity_recognition_rapids_durationmobile_s13e22
+    - phone_activity_recognition_rapids_durationvehicle_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_automotive_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_cycling_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_on_foot_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_stationary_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_tilting_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_unknown_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_walking_s13e22
+    - phone_activity_recognition_rapids_mostcommonactivity_running_s13e22
+    # Battery
+    - phone_battery_rapids_countdischarge_s13e22
+    - phone_battery_rapids_sumdurationdischarge_s13e22
+    - phone_battery_rapids_avgconsumptionrate_s13e22
+    - phone_battery_rapids_countcharge_s13e22
+    # Calls
+    - phone_calls_rapids_missed_distinctcontacts_s13e22
+    - phone_calls_rapids_missed_countmostfrequentcontact_s13e22
+    - phone_calls_rapids_incoming_minduration_s13e22
+    - phone_calls_rapids_incoming_countmostfrequentcontact_s13e22
+    - phone_calls_rapids_outgoing_distinctcontacts_s13e22
+    - phone_calls_rapids_outgoing_minduration_s13e22
+    - phone_calls_rapids_outgoing_countmostfrequentcontact_s13e22
+    # Locations
+    - phone_locations_doryab_loglocationvariance_s13e22
+    - phone_locations_doryab_varspeed_s13e22
+    - phone_locations_doryab_minutesdataused_s13e22
+    - phone_locations_doryab_numberlocationtransitions_s13e22
+    - phone_locations_doryab_movingtostaticratio_s13e22
+    - phone_locations_doryab_outlierstimepercent_s13e22
+    - phone_locations_doryab_timeathome_s13e22
+    # Screen
+    - phone_screen_rapids_countepisodeunlock_s13e22
+    - phone_screen_rapids_mindurationunlock_s13e22
+    - phone_screen_rapids_avgdurationunlock_s13e22
+    # Wi-Fi
+    - phone_wifi_connected_rapids_countscans_s13e22
+    - phone_wifi_connected_rapids_uniquedevices_s13e22
+    - phone_wifi_connected_rapids_countscansmostuniquedevice_s13e22
+
+  demographics:
+    # Baseline (time-invariant) features from CHEEARSBaseline_59var.csv.
+    # Joined into combined_EMA_sensor.csv by PID in combine_EMA_sensor.R;
+    # the same value is broadcast to every row of a participant.
+    # No shifting or _prev_* renaming is applied (no _pm / sensor suffix).
+    # Sociodemographic
+    - sex
+    - age
+    - race___4
+    - hispanic
+    - education
+    - family_income
+    # current_employed one-hot dummies
+    - current_employed_fulltime
+    - current_employed_parttime
+    - current_employed_unemployed_looking
+    - current_employed_unemployed_not_looking
+    - current_employed_retired
+    - current_employed_student
+    - current_employed_homemaker
+    - current_employed_self_employed
+    - current_employed_disabled
+    # religious_affiliation one-hot dummies
+    - religious_affiliation_buddhist
+    - religious_affiliation_hindu
+    - religious_affiliation_jewish
+    - religious_affiliation_mormon
+    - religious_affiliation_muslim
+    - religious_affiliation_protestant
+    - religious_affiliation_roman_catholic
+    - religious_affiliation_unitarian
+    - religious_affiliation_unaffiliated
+    - religious_affiliation_other
+    # Substance / health
+    - cigarette_use
+    - alcohol_use
+    - drug_use
+    - mentalhealth
+    - audit_total
+    # Drinking motives (DMQ)
+    - dmq_soc
+    - dmq_cop
+    - dmq_enh
+    - dmq_con
+    # Alcohol consequences (YAACQ)
+    # - yaacq_total is redundant with the sum of the subscales, so we exclude it to avoid leakage.
+    - yaacq_social
+    - yaacq_control
+    - yaacq_selfperc
+    - yaacq_selfcare
+    - yaacq_risk
+    - yaacq_academic
+    - yaacq_depend
+    - yaacq_blackout
+    # NEO personality facets (N, E, A, O, C — 6 facets each)
+    - neo_n1
+    - neo_n2
+    - neo_n3
+    - neo_n4
+    - neo_n5
+    - neo_n6
+    - neo_e1
+    - neo_e2
+    - neo_e3
+    - neo_e4
+    - neo_e5
+    - neo_e6
+    - neo_a1
+    - neo_a2
+    - neo_a3
+    - neo_a4
+    - neo_a5
+    - neo_a6
+    - neo_o1
+    - neo_o2
+    - neo_o3
+    - neo_o4
+    - neo_o5
+    - neo_o6
+    - neo_c1
+    - neo_c2
+    - neo_c3
+    - neo_c4
+    - neo_c5
+    - neo_c6
+    # Interpersonal problems (IIP)
+    - iip_dom
+    - iip_lov
+    - iip_elev

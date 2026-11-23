@@ -1,0 +1,19 @@
+[project]
+name = "alcoholmaml"
+version = "0.1.0"
+description = "Analysis code comparing passive smartphone sensing and ecological momentary assessment for predicting evening alcohol use"
+authors = [
+    {name = "Bing Cai Kok"},
+    {name = "Grant King"}
+]
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+]
+
+[tool.poetry]
+packages = [{include = "alcoholmaml", from = "src"}]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"

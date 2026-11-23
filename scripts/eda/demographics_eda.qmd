@@ -1,0 +1,154 @@
+---
+title: "Demographics EDA"
+date: now
+format:
+  html:
+    toc: true
+    self-contained: true
+  pdf:
+    toc: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r root}
+knitr::opts_knit$set(root.dir = normalizePath("../.."))
+```
+
+```{r setup}
+library(dplyr)
+library(tidyr)
+library(readr)
+library(knitr)
+library(ggplot2)
+library(yaml)
+
+cfg    <- yaml::read_yaml("config/data_config.yml")
+df     <- read_csv(cfg$files$demographics_data, show_col_types = FALSE, guess_max = Inf)
+demo_cols <- cfg$feature_groups$demographics
+```
+
+## (a) Sample overview
+
+```{r overview}
+tibble(
+  metric = c("N participants", "N feature columns", "N with any missing feature"),
+  value  = c(
+    nrow(df),
+    length(demo_cols),
+    sum(rowSums(is.na(df[, demo_cols])) > 0)
+  )
+) %>% kable()
+```
+
+## (b) Missingness per feature
+
+```{r missingness}
+df %>%
+  summarise(across(all_of(demo_cols), ~ mean(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "feature", values_to = "pct_missing") %>%
+  filter(pct_missing > 0) %>%
+  arrange(desc(pct_missing)) %>%
+  mutate(pct_missing = scales::percent(pct_missing, accuracy = 0.1)) %>%
+  kable(caption = "Features with any missing values")
+```
+
+## (c) Sociodemographic characteristics
+
+```{r sociodem, results='asis'}
+# Categorical / ordinal variables shown as frequency tables
+cat_vars <- c("sex", "race___4", "hispanic", "education",
+              "current_employed", "family_income", "religious_affiliation",
+              "cigarette_use", "alcohol_use", "drug_use", "mentalhealth")
+
+for (v in cat_vars) {
+  if (!v %in% names(df)) next
+  cat(sprintf("\n### %s\n\n", v))
+  tbl <- df %>%
+    count(!!sym(v)) %>%
+    mutate(pct = scales::percent(n / sum(n), accuracy = 0.1)) %>%
+    arrange(!!sym(v))
+  print(kable(tbl))
+  cat("\n")
+}
+```
+
+## (d) Continuous variables: distributions
+
+### Age
+
+```{r age}
+ggplot(df, aes(x = age)) +
+  geom_histogram(binwidth = 1, fill = "steelblue", colour = "white") +
+  labs(x = "Age (years)", y = "Count") +
+  theme_minimal()
+
+df %>%
+  summarise(mean = mean(age, na.rm = TRUE),
+            sd   = sd(age,   na.rm = TRUE),
+            min  = min(age,  na.rm = TRUE),
+            max  = max(age,  na.rm = TRUE)) %>%
+  kable(digits = 1)
+```
+
+### AUDIT total score
+
+```{r audit}
+ggplot(df, aes(x = audit_total)) +
+  geom_histogram(binwidth = 1, fill = "steelblue", colour = "white") +
+  labs(x = "AUDIT total", y = "Count") +
+  theme_minimal()
+
+df %>%
+  summarise(mean = mean(audit_total, na.rm = TRUE),
+            sd   = sd(audit_total,   na.rm = TRUE),
+            min  = min(audit_total,  na.rm = TRUE),
+            max  = max(audit_total,  na.rm = TRUE)) %>%
+  kable(digits = 1)
+```
+
+## (e) Scale summaries
+
+```{r scale-summary}
+scale_vars <- c(
+  "dmq_soc", "dmq_cop", "dmq_enh", "dmq_con",
+  "yaacq_total",
+  "iip_dom", "iip_lov", "iip_elev"
+)
+
+df %>%
+  summarise(across(all_of(intersect(scale_vars, names(df))),
+                   list(mean = ~ mean(., na.rm = TRUE),
+                        sd   = ~ sd(.,   na.rm = TRUE),
+                        min  = ~ min(.,  na.rm = TRUE),
+                        max  = ~ max(.,  na.rm = TRUE)),
+                   .names = "{.col}__{.fn}")) %>%
+  pivot_longer(everything(),
+               names_to  = c("scale", "stat"),
+               names_sep = "__") %>%
+  pivot_wider(names_from = stat, values_from = value) %>%
+  kable(digits = 2, caption = "Scale scores (DMQ, YAACQ total, IIP)")
+```
+
+## (f) NEO personality facets
+
+```{r neo}
+neo_cols <- intersect(demo_cols, names(df))
+neo_cols <- neo_cols[grepl("^neo_", neo_cols)]
+
+df %>%
+  summarise(across(all_of(neo_cols),
+                   list(mean = ~ mean(., na.rm = TRUE),
+                        sd   = ~ sd(.,   na.rm = TRUE)),
+                   .names = "{.col}__{.fn}")) %>%
+  pivot_longer(everything(),
+               names_to  = c("facet", "stat"),
+               names_sep = "__") %>%
+  pivot_wider(names_from = stat, values_from = value) %>%
+  mutate(domain = substr(facet, 5, 5)) %>%
+  arrange(domain, facet) %>%
+  select(domain, facet, mean, sd) %>%
+  kable(digits = 2, caption = "NEO facet scores by domain (N/E/A/O/C)")
+```
